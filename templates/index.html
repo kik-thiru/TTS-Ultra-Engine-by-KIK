@@ -921,46 +921,73 @@
       document.getElementById('textCounter').textContent = words + ' words · ' + chars + ' characters';
     }
 
-    /* ---- Estimated conversion progress (the server gives no live progress, so this is an estimate) ---- */
-    function startConvertProgress() {
+/* ---- Split the text into parts (about 350 characters each, cut at sentence ends) ---- */
+    function splitTextIntoChunks(text, maxLen) {
+      const parts = text.replace(/\r/g, '').match(/[^.!?।\n]+[.!?।]*|\n+/g) || [];
+      const chunks = [];
+      let current = '';
+
+      function pushCurrent() {
+        if (current.trim()) chunks.push(current.trim());
+        current = '';
+      }
+
+      parts.forEach(function (part) {
+        while (part.length > maxLen) {
+          let cut = part.lastIndexOf(' ', maxLen);
+          if (cut < maxLen / 2) cut = maxLen;
+          if ((current + part.slice(0, cut)).length > maxLen) pushCurrent();
+          current += part.slice(0, cut);
+          pushCurrent();
+          part = part.slice(cut);
+        }
+        if ((current + part).length > maxLen) pushCurrent();
+        current += part;
+      });
+      pushCurrent();
+
+      const speakable = chunks.filter(function (c) { return /[\p{L}\p{N}]/u.test(c); });
+      return speakable.length ? speakable : [text.trim()];
+    }
+
+    /* ---- Real progress: counts finished parts, time left comes from the measured speed ---- */
+    function startConvertProgress(totalChunks) {
       const wrap = document.getElementById('convertProgress');
       const bar = document.getElementById('convertProgressBar');
       const label = document.getElementById('convertProgressText');
-      const chars = document.getElementById('textInput').value.length;
-      const baseMs = 2500;
-      let msPerChar = 20;
-      try { msPerChar = parseFloat(localStorage.getItem('ttsMsPerChar')) || 20; } catch (e) {}
-      const estimate = baseMs + chars * msPerChar;
       const startTime = Date.now();
+      let doneChunks = 0;
+      let chunkStart = startTime;
       let finished = false;
       wrap.style.display = 'block';
       bar.style.width = '0%';
 
-      function tick() {
+      function render() {
         if (finished) return;
-        const elapsed = Date.now() - startTime;
-        const pct = Math.min(95, Math.floor((elapsed / estimate) * 100));
-        const left = Math.max(0, Math.ceil((estimate - elapsed) / 1000));
+        const now = Date.now();
+        const avg = doneChunks > 0 ? (chunkStart - startTime) / doneChunks : 3000;
+        const frac = Math.min(0.95, (now - chunkStart) / avg);
+        const pct = Math.min(99, Math.floor(((doneChunks + frac) / totalChunks) * 100));
+        const leftSec = Math.max(1, Math.ceil((avg * (totalChunks - doneChunks - frac)) / 1000));
         bar.style.width = pct + '%';
-        label.textContent = pct + '% done · ' + (100 - pct) + '% left · ' +
-          (left > 0 ? 'about ' + left + ' sec left' : 'almost done, please wait...');
+        label.textContent = 'Part ' + Math.min(doneChunks + 1, totalChunks) + ' of ' + totalChunks +
+          ' · ' + pct + '% done · ' + (100 - pct) + '% left · about ' + leftSec + ' sec left';
       }
-      tick();
-      const timer = setInterval(tick, 250);
+      render();
+      const timer = setInterval(render, 250);
 
       return {
+        chunkDone: function (count) {
+          doneChunks = count;
+          chunkStart = Date.now();
+        },
         done: function (success) {
           if (finished) return;
           finished = true;
           clearInterval(timer);
           if (success) {
-            const elapsed = Date.now() - startTime;
             bar.style.width = '100%';
-            label.textContent = '100% done · finished in ' + (elapsed / 1000).toFixed(1) + ' sec';
-            try {
-              const learned = (elapsed - baseMs) / Math.max(chars, 1);
-              localStorage.setItem('ttsMsPerChar', String(Math.max(5, Math.min(200, learned))));
-            } catch (e) {}
+            label.textContent = '100% done · finished in ' + ((Date.now() - startTime) / 1000).toFixed(1) + ' sec';
             setTimeout(function () { wrap.style.display = 'none'; }, 2500);
           } else {
             wrap.style.display = 'none';
@@ -974,36 +1001,156 @@
       const btn = document.getElementById('convertBtn');
       btn.disabled = true;
       btn.textContent = "⏳ Converting...";
-      const progress = startConvertProgress();
 
-      const formData = new FormData(document.getElementById('ttsForm'));
+      const form = document.getElementById('ttsForm');
+      const chunks = splitTextIntoChunks(document.getElementById('textInput').value, 350);
+      const progress = startConvertProgress(chunks.length);
+      const blobs = [];
 
       try {
-        const response = await fetch('/convert', { method: 'POST', body: formData });
-        if (response.ok) {
-          const blob = await response.blob();
-          const audioUrl = URL.createObjectURL(blob);
-          const audioPlayer = document.getElementById('resultAudio');
-          audioPlayer.src = audioUrl;
-          const downloadLink = document.getElementById('downloadLink');
-          downloadLink.href = audioUrl;
-
-          document.getElementById('resultSection').style.display = 'block';
-          document.getElementById('resultSection').scrollIntoView({ behavior: 'smooth' });
-          progress.done(true);
-        } else {
-          alert('Conversion failed. Please try again.');
+        for (let i = 0; i < chunks.length; i++) {
+          const formData = new FormData(form);
+          formData.set('text', chunks[i]);
+          const response = await fetch('/convert', { method: 'POST', body: formData });
+          if (!response.ok) throw new Error('Part ' + (i + 1) + ' failed');
+          blobs.push(await response.blob());
+          progress.chunkDone(i + 1);
         }
+
+        const audioUrl = URL.createObjectURL(new Blob(blobs, { type: 'audio/mpeg' }));
+        const audioPlayer = document.getElementById('resultAudio');
+        audioPlayer.src = audioUrl;
+        const downloadLink = document.getElementById('downloadLink');
+        downloadLink.href = audioUrl;
+
+        document.getElementById('resultSection').style.display = 'block';
+        document.getElementById('resultSection').scrollIntoView({ behavior: 'smooth' });
+        progress.done(true);
       } catch (err) {
         console.error(err);
-        alert('An error occurred.');
+        progress.done(false);
+        alert('Conversion failed. Please try again.');
+      } finally {
+        progress.done(false);
+        btn.disabled = false;
+        btn.textContent = "Convert to MP3";
+      }
+    }    /* ---- Split the text into parts (about 350 characters each, cut at sentence ends) ---- */
+    function splitTextIntoChunks(text, maxLen) {
+      const parts = text.replace(/\r/g, '').match(/[^.!?।\n]+[.!?।]*|\n+/g) || [];
+      const chunks = [];
+      let current = '';
+
+      function pushCurrent() {
+        if (current.trim()) chunks.push(current.trim());
+        current = '';
+      }
+
+      parts.forEach(function (part) {
+        while (part.length > maxLen) {
+          let cut = part.lastIndexOf(' ', maxLen);
+          if (cut < maxLen / 2) cut = maxLen;
+          if ((current + part.slice(0, cut)).length > maxLen) pushCurrent();
+          current += part.slice(0, cut);
+          pushCurrent();
+          part = part.slice(cut);
+        }
+        if ((current + part).length > maxLen) pushCurrent();
+        current += part;
+      });
+      pushCurrent();
+
+      const speakable = chunks.filter(function (c) { return /[\p{L}\p{N}]/u.test(c); });
+      return speakable.length ? speakable : [text.trim()];
+    }
+
+    /* ---- Real progress: counts finished parts, time left comes from the measured speed ---- */
+    function startConvertProgress(totalChunks) {
+      const wrap = document.getElementById('convertProgress');
+      const bar = document.getElementById('convertProgressBar');
+      const label = document.getElementById('convertProgressText');
+      const startTime = Date.now();
+      let doneChunks = 0;
+      let chunkStart = startTime;
+      let finished = false;
+      wrap.style.display = 'block';
+      bar.style.width = '0%';
+
+      function render() {
+        if (finished) return;
+        const now = Date.now();
+        const avg = doneChunks > 0 ? (chunkStart - startTime) / doneChunks : 3000;
+        const frac = Math.min(0.95, (now - chunkStart) / avg);
+        const pct = Math.min(99, Math.floor(((doneChunks + frac) / totalChunks) * 100));
+        const leftSec = Math.max(1, Math.ceil((avg * (totalChunks - doneChunks - frac)) / 1000));
+        bar.style.width = pct + '%';
+        label.textContent = 'Part ' + Math.min(doneChunks + 1, totalChunks) + ' of ' + totalChunks +
+          ' · ' + pct + '% done · ' + (100 - pct) + '% left · about ' + leftSec + ' sec left';
+      }
+      render();
+      const timer = setInterval(render, 250);
+
+      return {
+        chunkDone: function (count) {
+          doneChunks = count;
+          chunkStart = Date.now();
+        },
+        done: function (success) {
+          if (finished) return;
+          finished = true;
+          clearInterval(timer);
+          if (success) {
+            bar.style.width = '100%';
+            label.textContent = '100% done · finished in ' + ((Date.now() - startTime) / 1000).toFixed(1) + ' sec';
+            setTimeout(function () { wrap.style.display = 'none'; }, 2500);
+          } else {
+            wrap.style.display = 'none';
+          }
+        }
+      };
+    }
+
+    async function handleConvert(event) {
+      event.preventDefault();
+      const btn = document.getElementById('convertBtn');
+      btn.disabled = true;
+      btn.textContent = "⏳ Converting...";
+
+      const form = document.getElementById('ttsForm');
+      const chunks = splitTextIntoChunks(document.getElementById('textInput').value, 350);
+      const progress = startConvertProgress(chunks.length);
+      const blobs = [];
+
+      try {
+        for (let i = 0; i < chunks.length; i++) {
+          const formData = new FormData(form);
+          formData.set('text', chunks[i]);
+          const response = await fetch('/convert', { method: 'POST', body: formData });
+          if (!response.ok) throw new Error('Part ' + (i + 1) + ' failed');
+          blobs.push(await response.blob());
+          progress.chunkDone(i + 1);
+        }
+
+        const audioUrl = URL.createObjectURL(new Blob(blobs, { type: 'audio/mpeg' }));
+        const audioPlayer = document.getElementById('resultAudio');
+        audioPlayer.src = audioUrl;
+        const downloadLink = document.getElementById('downloadLink');
+        downloadLink.href = audioUrl;
+
+        document.getElementById('resultSection').style.display = 'block';
+        document.getElementById('resultSection').scrollIntoView({ behavior: 'smooth' });
+        progress.done(true);
+      } catch (err) {
+        console.error(err);
+        progress.done(false);
+        alert('Conversion failed. Please try again.');
       } finally {
         progress.done(false);
         btn.disabled = false;
         btn.textContent = "Convert to MP3";
       }
     }
-
+    
     async function playPreview(isAuto = false) {
       if (autoPreviewTimer) clearTimeout(autoPreviewTimer);
       
