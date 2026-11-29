@@ -1,6 +1,7 @@
 import asyncio
 from datetime import datetime, timedelta
 import os
+import tempfile
 import uuid
 import edge_tts  
 from flask import Flask, redirect, render_template, request, send_file, url_for
@@ -12,7 +13,7 @@ app = Flask(__name__)
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 # Render Internal Database URL
-DATABASE_URL = "postgresql://neondb_owner:npg_IFzSTlLkR69r@ep-round-boat-bfuod12w-pooler.c-5.us-west-2.aws.neon.tech/neondb?sslmode=require&channel_binding=require"
+DATABASE_URL = "postgresql://tts_feedback_database_user:wJJTpPaOBBVBCg1RsNtqXFuz9oX6wJ9c@dpg-dbhdsno8v5cc7387f1s0-a.oregon-postgres.render.com/tts_feedback_database"
 
 
 # டேட்டாபேஸ் மற்றும் டேபிளை உருவாக்கும் பங்க்ஷன்
@@ -121,7 +122,7 @@ def get_selected_voice(lang, gender, voice_index=0):
 def convert():
   # ஒவ்வொரு முறை கன்வெர்ட் செய்யும்போது யுனிக் ஃபைல் நேம் பயன்படுத்தப்படும்
   output_filename = f"output_{uuid.uuid4().hex}.mp3"
-  output_file = os.path.join(BASE_DIR, output_filename)
+  output_file = os.path.join(tempfile.gettempdir(), output_filename)
 
   try:
     text = request.form.get("text", "")
@@ -180,7 +181,7 @@ def preview():
     
     # ஒவ்வொரு பிரிவ்யூவுக்கும் யுனிக் ஃபைல் நேம் கொடுக்கப்படுகிறது
     preview_filename = f"preview_{uuid.uuid4().hex}.mp3"
-    preview_file = os.path.join(BASE_DIR, preview_filename)
+    preview_file = os.path.join(tempfile.gettempdir(), preview_filename)
 
     async def create_preview():
       communicate = edge_tts.Communicate(
@@ -230,7 +231,7 @@ def send_feedback():
 # மேம்படுத்தப்பட்ட அட்மின் டேஷ்போர்டு & டெலீட் கன்ட்ரோல்ஸ்
 @app.route("/view_feedback", methods=["GET", "POST"])
 def view_feedback():
-  ADMIN_PASSWORD = "KIK-thiru/comkge@15"
+  ADMIN_PASSWORD = "KIK/comkge@15"
   password = request.form.get("password") or request.args.get("password")
 
   # பாஸ்வேர்ட் சரிபார்ப்பு
