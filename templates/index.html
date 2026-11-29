@@ -115,6 +115,11 @@
     .convert-btn { width: 50%; display: block; margin: 0 auto; padding: 15px; background-color: #ffff00; color: #000000; border: none; border-radius: 6px; font-size: 18px; font-weight: bold; cursor: pointer; }
     
     #resultSection { margin-top: 25px; padding: 15px; background: #1a1a1a; border: 1px solid #444; border-radius: 8px; text-align: center; display: none; }
+    .text-counter { color: #ffffff; font-size: 12px; margin-top: 6px; }
+    .progress-wrap { display: none; width: 50%; margin: 12px auto 0; }
+    .progress-track { width: 100%; height: 10px; background: #333; border-radius: 6px; overflow: hidden; }
+    .progress-bar { width: 0%; height: 100%; background: #ffff00; transition: width 0.25s linear; }
+    .progress-text { color: #ffffff; font-size: 13px; margin-top: 6px; text-align: center; }
     #resultSection audio { width: 100%; margin-bottom: 12px; }
     .download-btn { display: inline-block; padding: 12px 24px; background-color: #3399ff; color: #000000; text-decoration: none; border-radius: 6px; font-weight: bold; font-size: 16px; border: none; cursor: pointer; }
     .download-btn:hover { background-color: #2678cc; }
@@ -432,10 +437,15 @@
           <label for="textInput">Enter Your Text</label>
           <button type="button" class="small-btn" onclick="pasteFromClipboard()">📋 Paste Text</button>
         </div>
-        <textarea id="textInput" name="text" placeholder="Enter text here..." required></textarea>
+        <textarea id="textInput" name="text" placeholder="Enter text here..." required oninput="updateCounter()"></textarea>
+        <div id="textCounter" class="text-counter">0 words · 0 characters</div>
       </div>
 
       <button type="submit" id="convertBtn" class="convert-btn">Convert to MP3</button>
+      <div id="convertProgress" class="progress-wrap">
+        <div class="progress-track"><div id="convertProgressBar" class="progress-bar"></div></div>
+        <div id="convertProgressText" class="progress-text"></div>
+      </div>
     </form>
 
     <div id="resultSection">
@@ -752,6 +762,7 @@
         if (text) {
           const textarea = document.getElementById('textInput');
           textarea.value += text;
+          updateCounter();
           textarea.focus();
         } else {
           alert('Clipboard is empty or does not contain text.');
@@ -896,11 +907,74 @@
       document.getElementById('startBtn').focus();
     };
 
+    /* ---- Word / character counter ---- */
+    function updateCounter() {
+      const text = document.getElementById('textInput').value;
+      const trimmed = text.trim();
+      const words = trimmed ? trimmed.split(/\s+/).length : 0;
+      let chars;
+      if (typeof Intl !== 'undefined' && Intl.Segmenter) {
+        chars = Array.from(new Intl.Segmenter().segment(text)).length;
+      } else {
+        chars = Array.from(text).length;
+      }
+      document.getElementById('textCounter').textContent = words + ' words · ' + chars + ' characters';
+    }
+
+    /* ---- Estimated conversion progress (the server gives no live progress, so this is an estimate) ---- */
+    function startConvertProgress() {
+      const wrap = document.getElementById('convertProgress');
+      const bar = document.getElementById('convertProgressBar');
+      const label = document.getElementById('convertProgressText');
+      const chars = document.getElementById('textInput').value.length;
+      const baseMs = 2500;
+      let msPerChar = 20;
+      try { msPerChar = parseFloat(localStorage.getItem('ttsMsPerChar')) || 20; } catch (e) {}
+      const estimate = baseMs + chars * msPerChar;
+      const startTime = Date.now();
+      let finished = false;
+      wrap.style.display = 'block';
+      bar.style.width = '0%';
+
+      function tick() {
+        if (finished) return;
+        const elapsed = Date.now() - startTime;
+        const pct = Math.min(95, Math.floor((elapsed / estimate) * 100));
+        const left = Math.max(0, Math.ceil((estimate - elapsed) / 1000));
+        bar.style.width = pct + '%';
+        label.textContent = pct + '% done · ' + (100 - pct) + '% left · ' +
+          (left > 0 ? 'about ' + left + ' sec left' : 'almost done, please wait...');
+      }
+      tick();
+      const timer = setInterval(tick, 250);
+
+      return {
+        done: function (success) {
+          if (finished) return;
+          finished = true;
+          clearInterval(timer);
+          if (success) {
+            const elapsed = Date.now() - startTime;
+            bar.style.width = '100%';
+            label.textContent = '100% done · finished in ' + (elapsed / 1000).toFixed(1) + ' sec';
+            try {
+              const learned = (elapsed - baseMs) / Math.max(chars, 1);
+              localStorage.setItem('ttsMsPerChar', String(Math.max(5, Math.min(200, learned))));
+            } catch (e) {}
+            setTimeout(function () { wrap.style.display = 'none'; }, 2500);
+          } else {
+            wrap.style.display = 'none';
+          }
+        }
+      };
+    }
+
     async function handleConvert(event) {
       event.preventDefault();
       const btn = document.getElementById('convertBtn');
       btn.disabled = true;
       btn.textContent = "⏳ Converting...";
+      const progress = startConvertProgress();
 
       const formData = new FormData(document.getElementById('ttsForm'));
 
@@ -916,6 +990,7 @@
 
           document.getElementById('resultSection').style.display = 'block';
           document.getElementById('resultSection').scrollIntoView({ behavior: 'smooth' });
+          progress.done(true);
         } else {
           alert('Conversion failed. Please try again.');
         }
@@ -923,6 +998,7 @@
         console.error(err);
         alert('An error occurred.');
       } finally {
+        progress.done(false);
         btn.disabled = false;
         btn.textContent = "Convert to MP3";
       }
