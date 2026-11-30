@@ -1,25 +1,45 @@
 import asyncio
-from datetime import datetime, timedelta
+import hmac
 import os
+import re
 import tempfile
 import uuid
-import edge_tts  
-from flask import Flask, redirect, render_template, request, send_file, url_for
+
+import edge_tts
+from flask import Flask, Response, render_template, request
 import psycopg2
 import psycopg2.extras
 
 app = Flask(__name__)
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+# ---------------------------------------------------------------------------
+# இரகசிய மதிப்புகள் (Secrets)
+# சிறந்த வழி: Vercel > Settings > Environment Variables-ல்
+#   DATABASE_URL  = Neon connection string
+#   ADMIN_PASSWORD = உங்கள் அட்மின் பாஸ்வேர்ட்
+# என்று வைக்கவும். வேண்டுமானால் கீழே quotes-க்குள் நேரடியாகவும் paste செய்யலாம்.
+# ---------------------------------------------------------------------------
+DATABASE_URL = os.environ.get("") or ""
+ADMIN_PASSWORD = os.environ.get("KIK-thiru/comkge@15") or ""
 
-# Render Internal Database URL
-DATABASE_URL = "postgresql://tts_feedback_database_user:wJJTpPaOBBVBCg1RsNtqXFuz9oX6wJ9c@dpg-dbhdsno8v5cc7387f1s0-a.oregon-postgres.render.com/tts_feedback_database"
+MAX_TEXT_LENGTH = 2000   # ஒரு கன்வெர்ட் கோரிக்கைக்கு அதிகபட்ச எழுத்துகள்
+MAX_NAME_LENGTH = 60
+MAX_COMMENT_LENGTH = 1500
+MAX_TYPE_LENGTH = 40
+
+
+def get_connection():
+  return psycopg2.connect(DATABASE_URL)
 
 
 # டேட்டாபேஸ் மற்றும் டேபிளை உருவாக்கும் பங்க்ஷன்
 def init_db():
+  if not DATABASE_URL:
+    print("Database Initialization Error: DATABASE_URL is empty")
+    return
+  conn = None
   try:
-    conn = psycopg2.connect(DATABASE_URL)
+    conn = get_connection()
     cur = conn.cursor()
     cur.execute("""
             CREATE TABLE IF NOT EXISTS feedback (
@@ -32,9 +52,11 @@ def init_db():
         """)
     conn.commit()
     cur.close()
-    conn.close()
   except Exception as e:
     print(f"Database Initialization Error: {e}")
+  finally:
+    if conn is not None:
+      conn.close()
 
 
 # அப்ளிகேஷன் ஸ்டார்ட் ஆகும்போது டேபிளை உறுதி செய்கிறோம்
@@ -44,6 +66,26 @@ init_db()
 async def generate_audio(text, voice, rate, pitch, output_path):
   communicate = edge_tts.Communicate(text, voice, rate=rate, pitch=pitch)
   await communicate.save(output_path)
+
+
+def read_and_delete(path):
+  """mp3 ஃபைலை படித்து, உடனே அழித்துவிடும் (இடம் நிரம்பாமல் இருக்க)."""
+  try:
+    with open(path, "rb") as f:
+      return f.read()
+  finally:
+    try:
+      os.remove(path)
+    except OSError:
+      pass
+
+
+def clean_rate(value):
+  return value if re.fullmatch(r"[+-]\d{1,3}%", value or "") else "+0%"
+
+
+def clean_pitch(value):
+  return value if re.fullmatch(r"[+-]\d{1,3}Hz", value or "") else "+0Hz"
 
 
 @app.route("/")
@@ -90,7 +132,7 @@ voice_database = {
     },
     "bn-IN": {"Female": ["bn-IN-TanishaNeural"], "Male": ["bn-IN-BashkarNeural"]},
     "gu-IN": {
-        "Female": ["bn-IN-TanishaNeural", "gu-IN-DhwaniNeural"],
+        "Female": ["gu-IN-DhwaniNeural"],
         "Male": ["gu-IN-NiranjanNeural"],
     },
     "mr-IN": {"Female": ["mr-IN-AarohiNeural"], "Male": ["mr-IN-ManoharNeural"]},
@@ -113,7 +155,7 @@ def get_selected_voice(lang, gender, voice_index=0):
       {"Female": [f"{lang}-FemaleNeural"], "Male": [f"{lang}-MaleNeural"]},
   )
   voices = lang_data.get(gender, lang_data.get("Female", [f"{lang}-FemaleNeural"]))
-  if voice_index < len(voices):
+  if 0 <= voice_index < len(voices):
     return voices[voice_index]
   return voices[0]
 
@@ -129,35 +171,42 @@ def convert():
     lang = request.form.get("lang", "ta-IN")
     gender = request.form.get("gender", "Female")
     voice_index = int(request.form.get("voice_index", 0))
-    rate = request.form.get("rate", "+0%")
-    pitch = request.form.get("pitch", "+0Hz")
+    rate = clean_rate(request.form.get("rate", "+0%"))
+    pitch = clean_pitch(request.form.get("pitch", "+0Hz"))
 
     if not text.strip():
       return "Text cannot be empty", 400
+    if len(text) > MAX_TEXT_LENGTH:
+      return "Text is too long", 400
 
     selected_voice = get_selected_voice(lang, gender, voice_index)
     asyncio.run(generate_audio(text, selected_voice, rate, pitch, output_file))
 
     if os.path.exists(output_file):
-      return send_file(output_file, mimetype="audio/mpeg")
-    else:
-      return "Audio generation failed.", 500
+      return Response(read_and_delete(output_file), mimetype="audio/mpeg")
+    return "Audio generation failed.", 500
   except Exception as e:
-    return f"Error occurred: {str(e)}", 500
+    print(f"Convert Error: {e}")
+    if os.path.exists(output_file):
+      read_and_delete(output_file)
+    return "Conversion failed. Please try again.", 500
 
 
 @app.route("/preview", methods=["POST"])
 def preview():
+  preview_filename = f"preview_{uuid.uuid4().hex}.mp3"
+  preview_file = os.path.join(tempfile.gettempdir(), preview_filename)
+
   try:
     lang = request.form.get("lang", "ta-IN")
     gender = request.form.get("gender", "Female")
     voice_index = int(request.form.get("voice_index", 0))
-    rate = request.form.get("rate", "+0%")
-    pitch = request.form.get("pitch", "+0Hz")
+    rate = clean_rate(request.form.get("rate", "+0%"))
+    pitch = clean_pitch(request.form.get("pitch", "+0Hz"))
 
     sample_texts = {
         "ta": "வணக்கம், இது குரல் சோதனை.",
-        "hi": "नमस्ते, यह आवाज़ का परीक्षण है。",
+        "hi": "नमस्ते, यह आवाज़ का परीक्षण है।",
         "es": "Hola, esta es una prueba de voz.",
         "fr": "Bonjour, ceci est un test vocal.",
         "de": "Hallo, dies ist ein Sprachtest.",
@@ -178,10 +227,6 @@ def preview():
     text = sample_texts.get(prefix, "Hello, this is a voice sample preview.")
 
     selected_voice = get_selected_voice(lang, gender, voice_index)
-    
-    # ஒவ்வொரு பிரிவ்யூவுக்கும் யுனிக் ஃபைல் நேம் கொடுக்கப்படுகிறது
-    preview_filename = f"preview_{uuid.uuid4().hex}.mp3"
-    preview_file = os.path.join(tempfile.gettempdir(), preview_filename)
 
     async def create_preview():
       communicate = edge_tts.Communicate(
@@ -192,16 +237,19 @@ def preview():
     asyncio.run(create_preview())
 
     if os.path.exists(preview_file):
-      return send_file(preview_file, mimetype="audio/mpeg")
-    else:
-      return "Preview failed", 500
+      return Response(read_and_delete(preview_file), mimetype="audio/mpeg")
+    return "Preview failed", 500
   except Exception as e:
-    return str(e), 500
+    print(f"Preview Error: {e}")
+    if os.path.exists(preview_file):
+      read_and_delete(preview_file)
+    return "Preview failed", 500
 
 
 # ஃபீட்பேக்கை டேட்டாபேஸில் சேமிக்கும் ரவுட்
 @app.route("/send_feedback", methods=["POST"])
 def send_feedback():
+  conn = None
   try:
     name = request.form.get("name", "Anonymous")
     person_type = request.form.get("person_type", "Normal Person")
@@ -210,39 +258,57 @@ def send_feedback():
     if not comment.strip():
       return "Comment cannot be empty", 400
 
-    clean_name = name.strip() if name.strip() else "Anonymous"
+    clean_name = name.strip()[:MAX_NAME_LENGTH] or "Anonymous"
+    clean_type = person_type.strip()[:MAX_TYPE_LENGTH] or "Normal Person"
+    clean_comment = comment.strip()[:MAX_COMMENT_LENGTH]
 
-    conn = psycopg2.connect(DATABASE_URL)
+    conn = get_connection()
     cur = conn.cursor()
     cur.execute(
         "INSERT INTO feedback (name, person_type, comment) VALUES (%s, %s, %s)",
-        (clean_name, person_type, comment),
+        (clean_name, clean_type, clean_comment),
     )
     conn.commit()
     cur.close()
-    conn.close()
 
     return "Feedback saved successfully", 200
   except Exception as e:
     print(f"Feedback DB Error: {str(e)}")
-    return str(e), 500
+    return "Could not save feedback. Please try again.", 500
+  finally:
+    if conn is not None:
+      conn.close()
+
+
+# கால அடிப்படையில் டெலீட் செய்ய (பாதுகாப்பான பட்டியல்)
+TIME_FILTERS = {
+    "30_minutes": "30 minutes",
+    "1_hour": "1 hour",
+    "24_hours": "24 hours",
+    "7_days": "7 days",
+    "30_days": "30 days",
+    "60_days": "60 days",
+}
 
 
 # மேம்படுத்தப்பட்ட அட்மின் டேஷ்போர்டு & டெலீட் கன்ட்ரோல்ஸ்
 @app.route("/view_feedback", methods=["GET", "POST"])
 def view_feedback():
-  ADMIN_PASSWORD = "KIK/comkge@15"
-  password = request.form.get("password") or request.args.get("password")
+  password = request.form.get("password") or request.args.get("password") or ""
 
-  # பாஸ்வேர்ட் சரிபார்ப்பு
-  if password != ADMIN_PASSWORD:
+  # பாஸ்வேர்ட் சரிபார்ப்பு (பாஸ்வேர்ட் அமைக்கப்படவில்லை என்றால் யாரும் உள்ளே போக முடியாது)
+  password_ok = bool(ADMIN_PASSWORD) and hmac.compare_digest(
+      password.encode("utf-8"), ADMIN_PASSWORD.encode("utf-8")
+  )
+  if not password_ok:
     error = "Wrong Password!" if request.method == "POST" else ""
     return render_template(
         "view_feedback.html", logged_in=False, error=error, content=""
     )
 
+  conn = None
   try:
-    conn = psycopg2.connect(DATABASE_URL)
+    conn = get_connection()
     cur = conn.cursor(cursor_factory=psycopg2.extras.DictCursor)
 
     # டெலீட் ஆப்ஷன்கள் கையாளுதல்
@@ -258,42 +324,34 @@ def view_feedback():
       conn.commit()
 
     elif action == "delete_time":
-      time_filter = request.form.get("time_filter")
-      now = datetime.now()
-
-      if time_filter == "30_minutes":
-        limit_time = now - timedelta(minutes=30)
-      elif time_filter == "1_hour":
-        limit_time = now - timedelta(hours=1)
-      elif time_filter == "24_hours":
-        limit_time = now - timedelta(days=1)
-      elif time_filter == "7_days":
-        limit_time = now - timedelta(days=7)
-      elif time_filter == "30_days":
-        limit_time = now - timedelta(days=30)
-      elif time_filter == "60_days":
-        limit_time = now - timedelta(days=60)
-      else:
-        limit_time = None
-
-      if limit_time:
-        cur.execute("DELETE FROM feedback WHERE created_at >= %s", (limit_time,))
+      interval = TIME_FILTERS.get(request.form.get("time_filter"))
+      if interval:
+        cur.execute(
+            "DELETE FROM feedback WHERE created_at >= NOW() - %s::interval",
+            (interval,),
+        )
         conn.commit()
 
-    # சர்ச் மற்றும் ஃபீட்பேக் பட்டியல் எடுப்பது
+    # சர்ச் மற்றும் ஃபீட்பேக் பட்டியல் எடுப்பது (நேரம் இந்திய நேரத்தில் காட்டப்படும்)
     search_query = request.args.get("search", "").strip()
+    columns = (
+        "id, name, person_type, comment,"
+        " created_at + INTERVAL '5 hours 30 minutes' AS created_at"
+    )
     if search_query:
       cur.execute(
-          "SELECT * FROM feedback WHERE name ILIKE %s OR comment ILIKE %s OR"
-          " person_type ILIKE %s ORDER BY created_at DESC",
+          f"SELECT {columns} FROM feedback"
+          " WHERE name ILIKE %s OR comment ILIKE %s OR person_type ILIKE %s"
+          " ORDER BY feedback.created_at DESC",
           (f"%{search_query}%", f"%{search_query}%", f"%{search_query}%"),
       )
     else:
-      cur.execute("SELECT * FROM feedback ORDER BY created_at DESC")
+      cur.execute(
+          f"SELECT {columns} FROM feedback ORDER BY feedback.created_at DESC"
+      )
 
     feedbacks = cur.fetchall()
     cur.close()
-    conn.close()
 
     return render_template(
         "view_feedback.html",
@@ -305,8 +363,12 @@ def view_feedback():
 
   except Exception as e:
     print(f"Admin Dashboard Error: {e}")
-    return f"Database Error: {e}", 500
+    return "Database error. Please try again.", 500
+  finally:
+    if conn is not None:
+      conn.close()
 
 
 if __name__ == "__main__":
   app.run(debug=True)
+
