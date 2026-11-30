@@ -19,8 +19,8 @@ app = Flask(__name__)
 #   ADMIN_PASSWORD = உங்கள் அட்மின் பாஸ்வேர்ட்
 # என்று வைக்கவும். வேண்டுமானால் கீழே quotes-க்குள் நேரடியாகவும் paste செய்யலாம்.
 # ---------------------------------------------------------------------------
-DATABASE_URL = os.environ.get("") or ""
-ADMIN_PASSWORD = os.environ.get("KIK-thiru/comkge@15") or ""
+DATABASE_URL = os.environ.get("DATABASE_URL") or ""
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD") or ""
 
 MAX_TEXT_LENGTH = 2000   # ஒரு கன்வெர்ட் கோரிக்கைக்கு அதிகபட்ச எழுத்துகள்
 MAX_NAME_LENGTH = 60
@@ -371,4 +371,5 @@ def view_feedback():
 
 if __name__ == "__main__":
   app.run(debug=True)
+
 
