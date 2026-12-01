@@ -3,10 +3,11 @@ import hmac
 import os
 import re
 import tempfile
+import time
 import uuid
 
 import edge_tts
-from flask import Flask, Response, render_template, request
+from flask import Flask, Response, jsonify, render_template, request
 import psycopg2
 import psycopg2.extras
 
@@ -93,17 +94,19 @@ def index():
   return render_template("index.html")
 
 
-voice_database = {
+# இந்த பட்டியல் "விருப்ப வரிசை" மற்றும் இணையம் கிடைக்காதபோது பயன்படும் காப்புப் பட்டியல்.
+# உண்மையான குரல் பட்டியல் Microsoft-இடமிருந்து தானாக எடுக்கப்படும் (get_voice_table).
+PREFERRED_VOICES = {
     "ta-IN": {"Female": ["ta-IN-PallaviNeural"], "Male": ["ta-IN-ValluvarNeural"]},
     "ta-LK": {"Female": ["ta-LK-SaranyaNeural"], "Male": ["ta-LK-KumarNeural"]},
     "ta-SG": {"Female": ["ta-SG-VenbaNeural"], "Male": ["ta-SG-AnbuNeural"]},
-    "en-IN": {"Female": ["en-IN-NeerjaNeural"], "Male": ["en-IN-PrabhatNeural"]},
+    "ta-MY": {"Female": ["ta-MY-KaniNeural"], "Male": ["ta-MY-SuryaNeural"]},
+    "en-IN": {
+        "Female": ["en-IN-NeerjaNeural", "en-IN-NeerjaExpressiveNeural"],
+        "Male": ["en-IN-PrabhatNeural"],
+    },
     "en-US": {
-        "Female": [
-            "en-US-AriaNeural",
-            "en-US-EmmaNeural",
-            "en-US-JennyNeural",
-        ],
+        "Female": ["en-US-AriaNeural", "en-US-EmmaNeural", "en-US-JennyNeural"],
         "Male": ["en-US-GuyNeural", "en-US-AndrewNeural", "en-US-BrianNeural"],
     },
     "hi-IN": {
@@ -125,39 +128,92 @@ voice_database = {
     "te-IN": {"Female": ["te-IN-ShrutiNeural"], "Male": ["te-IN-MohanNeural"]},
     "ml-IN": {"Female": ["ml-IN-SobhanaNeural"], "Male": ["ml-IN-MidhunNeural"]},
     "kn-IN": {"Female": ["kn-IN-SapnaNeural"], "Male": ["kn-IN-GaganNeural"]},
-    "ur-IN": {"Female": ["ur-IN-UzmaNeural"], "Male": ["ur-IN-AsadNeural"]},
-    "or-IN": {
-        "Female": ["or-IN-SubhadraNeural"],
-        "Male": ["or-IN-KishoreNeural"],
-    },
-    "bn-IN": {"Female": ["bn-IN-TanishaNeural"], "Male": ["bn-IN-BashkarNeural"]},
-    "gu-IN": {
-        "Female": ["gu-IN-DhwaniNeural"],
-        "Male": ["gu-IN-NiranjanNeural"],
-    },
+    "ur-IN": {"Female": ["ur-IN-GulNeural"], "Male": ["ur-IN-SalmanNeural"]},
+    "bn-IN": {"Female": ["bn-IN-TanishaaNeural"], "Male": ["bn-IN-BashkarNeural"]},
+    "gu-IN": {"Female": ["gu-IN-DhwaniNeural"], "Male": ["gu-IN-NiranjanNeural"]},
     "mr-IN": {"Female": ["mr-IN-AarohiNeural"], "Male": ["mr-IN-ManoharNeural"]},
-    "pa-IN": {"Female": ["pa-IN-OjasviNeural"], "Male": ["pa-IN-AnmolNeural"]},
     "ne-NP": {"Female": ["ne-NP-HemkalaNeural"], "Male": ["ne-NP-SagarNeural"]},
     "ar-SA": {"Female": ["ar-SA-ZariyahNeural"], "Male": ["ar-SA-HamedNeural"]},
     "it-IT": {"Female": ["it-IT-ElsaNeural"], "Male": ["it-IT-DiegoNeural"]},
-    "pt-BR": {
-        "Female": ["pt-BR-FranciscaNeural"],
-        "Male": ["pt-BR-AntonioNeural"],
-    },
+    "pt-BR": {"Female": ["pt-BR-FranciscaNeural"], "Male": ["pt-BR-AntonioNeural"]},
     "ja-JP": {"Female": ["ja-JP-NanamiNeural"], "Male": ["ja-JP-KeitaNeural"]},
     "zh-CN": {"Female": ["zh-CN-XiaoxiaoNeural"], "Male": ["zh-CN-YunxiNeural"]},
 }
 
+# இணையப் பக்கத்தில் உள்ள மொழிகள் (பக்கத்தில் புதிய மொழி சேர்த்தால் இங்கும் சேர்க்கவும்)
+APP_LOCALES = list(PREFERRED_VOICES.keys()) + ["or-IN", "pa-IN"]
+
+_voice_cache = {"table": None, "loaded_at": 0.0, "ok": False}
+VOICE_RETRY_SECONDS = 60
+
+
+def build_voice_table(voice_list):
+  """Microsoft தரும் பட்டியலை {மொழி: {Female: [...], Male: [...]}} ஆக மாற்றும்."""
+  table = {}
+  for v in voice_list:
+    locale = v.get("Locale") or ""
+    name = v.get("ShortName") or ""
+    gender = v.get("Gender")
+    if not locale or not name or gender not in ("Female", "Male"):
+      continue
+    names = table.setdefault(locale, {"Female": [], "Male": []})[gender]
+    if name not in names:
+      names.append(name)
+  # முன்பு பயன்படுத்திய குரல்கள் முதலில் வரும், மீதி அகரவரிசையில்
+  for locale, genders in table.items():
+    for gender, names in genders.items():
+      preferred = PREFERRED_VOICES.get(locale, {}).get(gender, [])
+      names.sort(
+          key=lambda n: (preferred.index(n) if n in preferred else len(preferred), n)
+      )
+  return table
+
+
+def get_voice_table():
+  """உண்மையான குரல் பட்டியல் (கிடைக்கவில்லை என்றால் காப்புப் பட்டியல்)."""
+  now = time.time()
+  cached = _voice_cache["table"]
+  if cached is not None and (_voice_cache["ok"] or now - _voice_cache["loaded_at"] < VOICE_RETRY_SECONDS):
+    return cached
+  try:
+    live = build_voice_table(asyncio.run(edge_tts.list_voices()))
+    if not live:
+      raise RuntimeError("empty voice list")
+    _voice_cache.update(table=live, loaded_at=now, ok=True)
+  except Exception as e:
+    print(f"Voice list error: {e}")
+    _voice_cache.update(table=PREFERRED_VOICES, loaded_at=now, ok=False)
+  return _voice_cache["table"]
+
+
+def voices_for(lang, gender):
+  table = get_voice_table()
+  lang_data = table.get(lang) or PREFERRED_VOICES.get(lang) or {}
+  return lang_data.get(gender) or lang_data.get("Female") or lang_data.get("Male") or []
+
 
 def get_selected_voice(lang, gender, voice_index=0):
-  lang_data = voice_database.get(
-      lang,
-      {"Female": [f"{lang}-FemaleNeural"], "Male": [f"{lang}-MaleNeural"]},
-  )
-  voices = lang_data.get(gender, lang_data.get("Female", [f"{lang}-FemaleNeural"]))
+  voices = voices_for(lang, gender)
+  if not voices:
+    return None
   if 0 <= voice_index < len(voices):
     return voices[voice_index]
   return voices[0]
+
+
+@app.route("/voices")
+def voices():
+  table = get_voice_table()
+  result = {}
+  for locale in APP_LOCALES:
+    lang_data = table.get(locale) or PREFERRED_VOICES.get(locale) or {}
+    result[locale] = {
+        "Female": lang_data.get("Female", []),
+        "Male": lang_data.get("Male", []),
+    }
+  response = jsonify(result)
+  response.headers["Cache-Control"] = "public, max-age=3600"
+  return response
 
 
 @app.route("/convert", methods=["POST"])
@@ -180,6 +236,8 @@ def convert():
       return "Text is too long", 400
 
     selected_voice = get_selected_voice(lang, gender, voice_index)
+    if not selected_voice:
+      return "Voice not available for this language", 400
     asyncio.run(generate_audio(text, selected_voice, rate, pitch, output_file))
 
     if os.path.exists(output_file):
@@ -227,6 +285,8 @@ def preview():
     text = sample_texts.get(prefix, "Hello, this is a voice sample preview.")
 
     selected_voice = get_selected_voice(lang, gender, voice_index)
+    if not selected_voice:
+      return "Voice not available for this language", 400
 
     async def create_preview():
       communicate = edge_tts.Communicate(
