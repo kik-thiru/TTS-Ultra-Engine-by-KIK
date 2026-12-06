@@ -115,11 +115,11 @@
     .convert-btn { width: 50%; display: block; margin: 0 auto; padding: 15px; background-color: #ffff00; color: #000000; border: none; border-radius: 6px; font-size: 18px; font-weight: bold; cursor: pointer; }
     
     #resultSection { margin-top: 25px; padding: 15px; background: #1a1a1a; border: 1px solid #444; border-radius: 8px; text-align: center; display: none; }
-    .text-counter { color: #ffffff; font-size: 12px; margin-top: 6px; }
+    .text-counter { color: #fff; font-size: 12px; margin-top: 6px; }
     .progress-wrap { display: none; width: 50%; margin: 12px auto 0; }
     .progress-track { width: 100%; height: 10px; background: #333; border-radius: 6px; overflow: hidden; }
-    .progress-bar { width: 0%; height: 100%; background: #ffff00; transition: width 0.25s linear; }
-    .progress-text { color: #ffffff; font-size: 13px; margin-top: 6px; text-align: center; }
+    .progress-bar { width: 0%; height: 100%; background: #ffff00; transition: width .25s linear; }
+    .progress-text { color: #fff; font-size: 13px; margin-top: 6px; text-align: center; }
     #resultSection audio { width: 100%; margin-bottom: 12px; }
     .download-btn { display: inline-block; padding: 12px 24px; background-color: #3399ff; color: #000000; text-decoration: none; border-radius: 6px; font-weight: bold; font-size: 16px; border: none; cursor: pointer; }
     .download-btn:hover { background-color: #2678cc; }
@@ -277,16 +277,6 @@
 </head>
 <body>
 
-  <!-- Splash Screen Section -->
-  <div id="splashOverlay">
-    <div class="poster-container">
-      <img src="{{ url_for('static', filename='front_end_poster.png') }}" alt="Application Poster" class="poster-img">
-      <button type="button" class="get-started-btn" id="startBtn" onclick="closeSplash()">
-        <span class="arrow-icon">&#10140;</span> Get Started
-      </button>
-    </div>
-  </div>
-
   <div class="container">
     <h1>TTS Engine For Free</h1>
     <p class="subtitle">by <span>KIK</span></p>
@@ -363,6 +353,7 @@
           <option value="ta-IN">Tamil (India)</option>
           <option value="ta-LK">Tamil (Sri Lanka)</option>
           <option value="ta-SG">Tamil (Singapore)</option>
+        <option value="ta-MY">Tamil (Malaysia)</option>
           <option value="en-IN">English (India)</option>
           <option value="en-US">English (US)</option>
           <option value="hi-IN">Hindi (India)</option>
@@ -410,24 +401,32 @@
 
       <!-- 4. Speed & Pitch Sliders (Stacked Vertically) -->
       <div class="form-group">
-        <div class="slider-container">
-          <label for="speedSlider">Speed Rate <span id="speedVal" class="slider-val">0%</span></label>
+        <div class="slider-container" style="margin-top: 15px;">
+          <label for="speedSlider">Speed Rate <span id="speedVal" class="slider-val" aria-hidden="true">+0%</span></label>
           <div class="control-box">
-            <button type="button" class="pm-btn" onclick="adjustSlider('speedSlider', -5)">-</button>
+            <button type="button" class="pm-btn" aria-label="Decrease speech rate" onclick="adjustSlider('speedSlider', -5)"><span aria-hidden="true">&minus;</span></button>
             <input type="range" id="speedSlider" min="-50" max="50" value="0" oninput="updateControls()">
-            <button type="button" class="pm-btn" onclick="adjustSlider('speedSlider', 5)">+</button>
+            <button type="button" class="pm-btn" aria-label="Increase speech rate" onclick="adjustSlider('speedSlider', 5)"><span aria-hidden="true">+</span></button>
           </div>
           <input type="hidden" name="rate" id="rateInput" value="+0%">
         </div>
-        
         <div class="slider-container" style="margin-top: 15px;">
-          <label for="pitchSlider">Pitch Adjustment <span id="pitchVal" class="slider-val">0Hz</span></label>
+          <label for="pitchSlider">Pitch Adjustment <span id="pitchVal" class="slider-val" aria-hidden="true">+0Hz</span></label>
           <div class="control-box">
-            <button type="button" class="pm-btn" onclick="adjustSlider('pitchSlider', -5)">-</button>
+            <button type="button" class="pm-btn" aria-label="Decrease pitch" onclick="adjustSlider('pitchSlider', -5)"><span aria-hidden="true">&minus;</span></button>
             <input type="range" id="pitchSlider" min="-50" max="50" value="0" oninput="updateControls()">
-            <button type="button" class="pm-btn" onclick="adjustSlider('pitchSlider', 5)">+</button>
+            <button type="button" class="pm-btn" aria-label="Increase pitch" onclick="adjustSlider('pitchSlider', 5)"><span aria-hidden="true">+</span></button>
           </div>
           <input type="hidden" name="pitch" id="pitchInput" value="+0Hz">
+        </div>
+        <div class="slider-container" style="margin-top: 15px;">
+          <label for="volumeSlider">Volume <span id="volumeVal" class="slider-val" aria-hidden="true">+0%</span></label>
+          <div class="control-box">
+            <button type="button" class="pm-btn" aria-label="Decrease volume" onclick="adjustSlider('volumeSlider', -5)"><span aria-hidden="true">&minus;</span></button>
+            <input type="range" id="volumeSlider" min="-50" max="50" value="0" oninput="updateControls()">
+            <button type="button" class="pm-btn" aria-label="Increase volume" onclick="adjustSlider('volumeSlider', 5)"><span aria-hidden="true">+</span></button>
+          </div>
+          <input type="hidden" name="volume" id="volumeInput" value="+0%">
         </div>
       </div>
 
@@ -438,7 +437,7 @@
           <button type="button" class="small-btn" onclick="pasteFromClipboard()">📋 Paste Text</button>
         </div>
         <textarea id="textInput" name="text" placeholder="Enter text here..." required oninput="updateCounter()"></textarea>
-        <div id="textCounter" class="text-counter">0 words · 0 characters</div>
+        <div id="textCounter" class="text-counter">0 words, 0 characters</div>
       </div>
 
       <button type="submit" id="convertBtn" class="convert-btn">Convert to MP3</button>
@@ -485,32 +484,34 @@
 
   <!-- Feedback Modal Popup -->
   <div id="feedbackModal" class="modal-overlay">
-    <div class="modal-box">
-      <button type="button" class="close-modal-btn" onclick="closeFeedbackModal()">&times;</button>
-      <h3 style="margin-top:0; color:#ffff00;">Comments / Feedback</h3>
-      
-      <label for="feedbackName">Your Name (Optional):</label>
+    <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="fbTitle">
+      <h3 id="fbTitle" tabindex="-1" style="margin-top:0; color:#ffff00;">Comments / Feedback</h3>
+
+      <label for="feedbackName">Your name (optional)</label>
       <input type="text" id="feedbackName" placeholder="Enter your name">
 
-      <div class="radio-group">
+      <fieldset class="radio-group" style="border:0; padding:0; margin:10px 0;">
+        <legend style="color:#fff;">Select your type</legend>
         <label><input type="radio" name="personType" value="Normal Person" checked> Normal Person</label>
         <label><input type="radio" name="personType" value="Differently Abled"> Differently Abled</label>
-      </div>
+      </fieldset>
 
-      <label for="feedbackText">Enter Your Text Here:</label>
+      <label for="feedbackText">Enter your feedback here</label>
       <textarea id="feedbackText" placeholder="Write your comments here..." style="height: 100px;" oninput="validateFeedbackText()"></textarea>
 
+      <p id="fbStatus" role="status" aria-live="polite" style="color:#7cfc00; min-height:1.4em;"></p>
       <button type="button" id="sendMainBtn" class="send-main-btn" onclick="submitFeedback()">Send to Main</button>
+      <button type="button" class="close-modal-btn" style="font-size:15px; color:#ccc;" onclick="closeFeedbackModal()">Close</button>
     </div>
   </div>
 
   <script>
-    // Missing voiceCounts mapping added back here so extra voices appear properly!
-    const voiceCounts = {
+    let voiceCounts = {
       "ta-IN": { "Female": 1, "Male": 1 },
       "ta-LK": { "Female": 1, "Male": 1 },
       "ta-SG": { "Female": 1, "Male": 1 },
-      "en-IN": { "Female": 1, "Male": 1 },
+      "ta-MY": { "Female": 1, "Male": 1 },
+      "en-IN": { "Female": 2, "Male": 1 },
       "en-US": { "Female": 3, "Male": 3 },
       "hi-IN": { "Female": 2, "Male": 1 },
       "es-ES": { "Female": 2, "Male": 2 },
@@ -520,11 +521,9 @@
       "ml-IN": { "Female": 1, "Male": 1 },
       "kn-IN": { "Female": 1, "Male": 1 },
       "ur-IN": { "Female": 1, "Male": 1 },
-      "or-IN": { "Female": 1, "Male": 1 },
       "bn-IN": { "Female": 1, "Male": 1 },
-      "gu-IN": { "Female": 2, "Male": 1 },
+      "gu-IN": { "Female": 1, "Male": 1 },
       "mr-IN": { "Female": 1, "Male": 1 },
-      "pa-IN": { "Female": 1, "Male": 1 },
       "ne-NP": { "Female": 1, "Male": 1 },
       "ar-SA": { "Female": 1, "Male": 1 },
       "it-IT": { "Female": 1, "Male": 1 },
@@ -532,6 +531,44 @@
       "ja-JP": { "Female": 1, "Male": 1 },
       "zh-CN": { "Female": 1, "Male": 1 }
     };
+    let voiceNames = {};
+
+    /* Voice label: "Voice 2 (Jenny)" - uses the real voice name when the server has told us */
+    function voiceLabel(lang, gender, index) {
+      const names = (voiceNames[lang] && voiceNames[lang][gender]) || [];
+      const full = names[index];
+      const shortName = full ? full.split('-').slice(2).join('-').replace(/Neural$/, '') : 'Variant ' + (index + 1);
+      return 'Voice ' + (index + 1) + ' (' + shortName + ')';
+    }
+
+    /* Ask the server which voices really exist, then rebuild the lists on this page */
+    async function loadVoiceCounts() {
+      try {
+        const response = await fetch('/voices');
+        if (!response.ok) return;
+        const live = await response.json();
+        const counts = {};
+        Object.keys(live).forEach(function (code) {
+          counts[code] = {
+            Female: (live[code].Female || []).length,
+            Male: (live[code].Male || []).length
+          };
+        });
+        voiceNames = live;
+        voiceCounts = counts;
+
+        /* languages that have no voice at all are removed from the list */
+        const select = document.getElementById('languageSelect');
+        Array.from(select.options).forEach(function (opt) {
+          const c = counts[opt.value];
+          if (c && c.Female + c.Male === 0) opt.remove();
+        });
+        checkAndBuildVoiceVariants();
+      } catch (e) {
+        /* if anything goes wrong, the built-in list above is used */
+      }
+    }
+    document.addEventListener('DOMContentLoaded', loadVoiceCounts);
 
     let currentAudio = null;
     let autoPreviewTimer = null;
@@ -712,23 +749,18 @@
       });
     });
 
-    function closeSplash() {
-      const splash = document.getElementById('splashOverlay');
-      splash.classList.add('zoom-out-hide');
-      setTimeout(() => {
-        splash.style.display = 'none';
-      }, 800);
-    }
-
     function updateControls() {
-      const speed = document.getElementById('speedSlider').value;
-      const pitch = document.getElementById('pitchSlider').value;
-      const rateVal = (speed >= 0 ? '+' : '') + speed + '%';
-      const pitchVal = (pitch >= 0 ? '+' : '') + pitch + 'Hz';
-      document.getElementById('speedVal').textContent = rateVal;
-      document.getElementById('pitchVal').textContent = pitchVal;
-      document.getElementById('rateInput').value = rateVal;
-      document.getElementById('pitchInput').value = pitchVal;
+      [['speedSlider', 'speedVal', 'rateInput', '%', 'percent'],
+       ['pitchSlider', 'pitchVal', 'pitchInput', 'Hz', 'hertz'],
+       ['volumeSlider', 'volumeVal', 'volumeInput', '%', 'percent']].forEach(function (c) {
+        const slider = document.getElementById(c[0]);
+        if (!slider) return;
+        const v = parseInt(slider.value, 10);
+        const text = (v >= 0 ? '+' : '') + v + c[3];
+        document.getElementById(c[1]).textContent = text;
+        document.getElementById(c[2]).value = text;
+        slider.setAttribute('aria-valuetext', v === 0 ? 'normal' : (v > 0 ? 'plus ' : 'minus ') + Math.abs(v) + ' ' + c[4]);
+      });
     }
 
     function adjustSlider(id, amount) {
@@ -830,7 +862,7 @@
         for (let i = 0; i < count; i++) {
           let opt = document.createElement('option');
           opt.value = i;
-          opt.textContent = `Voice ${i + 1} (Variant ${i + 1})`;
+          opt.textContent = voiceLabel(lang, gender, i);
           voiceSelect.appendChild(opt);
         }
         container.style.display = 'block';
@@ -844,13 +876,22 @@
     }
 
     /* Feedback Modal Functions */
+    let feedbackReturnFocus = null;
     function openFeedbackModal() {
+      feedbackReturnFocus = document.activeElement;
+      document.getElementById('fbStatus').textContent = '';
       document.getElementById('feedbackModal').style.display = 'flex';
+      document.getElementById('fbTitle').focus();
     }
 
     function closeFeedbackModal() {
       document.getElementById('feedbackModal').style.display = 'none';
+      if (feedbackReturnFocus) feedbackReturnFocus.focus();
     }
+
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && document.getElementById('feedbackModal').style.display === 'flex') closeFeedbackModal();
+    });
 
     function validateFeedbackText() {
       const text = document.getElementById('feedbackText').value;
@@ -879,17 +920,16 @@
       try {
         const response = await fetch('/send_feedback', { method: 'POST', body: formData });
         if (response.ok) {
-          alert('Feedback sent successfully!');
+          document.getElementById('fbStatus').textContent = 'Feedback sent successfully.';
           document.getElementById('feedbackText').value = '';
           document.getElementById('feedbackName').value = '';
           validateFeedbackText();
-          closeFeedbackModal();
         } else {
-          alert('Failed to send feedback.');
+          document.getElementById('fbStatus').textContent = 'Failed to send feedback. Please try again.';
         }
       } catch (err) {
         console.error(err);
-        alert('An error occurred.');
+        document.getElementById('fbStatus').textContent = 'An error occurred. Please try again.';
       } finally {
         sendBtn.disabled = false;
         sendBtn.textContent = "Send to Main";
@@ -901,13 +941,12 @@
       document.getElementById('genderSelect').value = 'Female';
       document.getElementById('speedSlider').value = 0;
       document.getElementById('pitchSlider').value = 0;
+      document.getElementById('volumeSlider').value = 0;
       updateControls();
       checkAndBuildVoiceVariants();
-      
-      document.getElementById('startBtn').focus();
     };
 
-/* ---- Word / character counter (focusable, so Tab + screen reader can read it) ---- */
+    /* ---- Word / character counter (focusable, so Tab + screen reader can read it) ---- */
     function updateCounter() {
       const text = document.getElementById('textInput').value;
       const trimmed = text.trim();
@@ -1091,7 +1130,7 @@
         btn.textContent = "Convert to MP3";
       }
     }
-        
+
     async function playPreview(isAuto = false) {
       if (autoPreviewTimer) clearTimeout(autoPreviewTimer);
       
@@ -1100,6 +1139,7 @@
       const voiceIndex = document.getElementById('voiceIndexSelect').value;
       const rate = document.getElementById('rateInput').value;
       const pitch = document.getElementById('pitchInput').value;
+      const volume = document.getElementById('volumeInput').value;
 
       if (isAuto) {
         lastPlayedSignature = `${lang}_${gender}_${voiceIndex}`;
@@ -1120,6 +1160,7 @@
       formData.append('voice_index', voiceIndex);
       formData.append('rate', rate);
       formData.append('pitch', pitch);
+      formData.append('volume', volume);
 
       try {
         const response = await fetch('/preview?' + new Date().getTime(), { method: 'POST', body: formData });
