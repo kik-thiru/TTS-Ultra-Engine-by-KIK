@@ -64,8 +64,8 @@ def init_db():
 init_db()
 
 
-async def generate_audio(text, voice, rate, pitch, output_path):
-  communicate = edge_tts.Communicate(text, voice, rate=rate, pitch=pitch)
+async def generate_audio(text, voice, rate, pitch, volume, output_path):
+  communicate = edge_tts.Communicate(text, voice, rate=rate, pitch=pitch, volume=volume)
   await communicate.save(output_path)
 
 
@@ -82,6 +82,10 @@ def read_and_delete(path):
 
 
 def clean_rate(value):
+  return value if re.fullmatch(r"[+-]\d{1,3}%", value or "") else "+0%"
+
+
+def clean_volume(value):
   return value if re.fullmatch(r"[+-]\d{1,3}%", value or "") else "+0%"
 
 
@@ -229,6 +233,7 @@ def convert():
     voice_index = int(request.form.get("voice_index", 0))
     rate = clean_rate(request.form.get("rate", "+0%"))
     pitch = clean_pitch(request.form.get("pitch", "+0Hz"))
+    volume = clean_volume(request.form.get("volume", "+0%"))
 
     if not text.strip():
       return "Text cannot be empty", 400
@@ -238,7 +243,7 @@ def convert():
     selected_voice = get_selected_voice(lang, gender, voice_index)
     if not selected_voice:
       return "Voice not available for this language", 400
-    asyncio.run(generate_audio(text, selected_voice, rate, pitch, output_file))
+    asyncio.run(generate_audio(text, selected_voice, rate, pitch, volume, output_file))
 
     if os.path.exists(output_file):
       return Response(read_and_delete(output_file), mimetype="audio/mpeg")
@@ -261,6 +266,7 @@ def preview():
     voice_index = int(request.form.get("voice_index", 0))
     rate = clean_rate(request.form.get("rate", "+0%"))
     pitch = clean_pitch(request.form.get("pitch", "+0Hz"))
+    volume = clean_volume(request.form.get("volume", "+0%"))
 
     sample_texts = {
         "ta": "வணக்கம், இது குரல் சோதனை.",
@@ -290,7 +296,7 @@ def preview():
 
     async def create_preview():
       communicate = edge_tts.Communicate(
-          text, selected_voice, rate=rate, pitch=pitch
+          text, selected_voice, rate=rate, pitch=pitch, volume=volume
       )
       await communicate.save(preview_file)
 
@@ -431,5 +437,3 @@ def view_feedback():
 
 if __name__ == "__main__":
   app.run(debug=True)
-
-
