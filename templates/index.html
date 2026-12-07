@@ -348,6 +348,15 @@
     <form id="ttsForm" onsubmit="handleConvert(event)">
       <!-- 1. Select Language -->
       <div class="form-group">
+        <label for="engineSelect">Voice Engine</label>
+        <select id="engineSelect" name="engine" onchange="onEngineChange()">
+          <option value="edge">Edge TTS (Microsoft)</option>
+          <option value="gtts">gTTS (Google Translate voice)</option>
+        </select>
+        <p id="engineNote" class="text-counter" role="status" aria-live="polite"></p>
+      </div>
+
+      <div class="form-group">
         <label for="languageSelect">Select Language</label>
         <select id="languageSelect" name="lang" required onchange="onLanguageChange()">
           <option value="ta-IN">Tamil (India)</option>
@@ -541,34 +550,81 @@
       return 'Voice ' + (index + 1) + ' (' + shortName + ')';
     }
 
-    /* Ask the server which voices really exist, then rebuild the lists on this page */
-    async function loadVoiceCounts() {
+    /* Ask the server which voices really exist for the chosen engine, then rebuild the lists */
+    let allLanguages = [];
+    const engineNotes = {
+      edge: '',
+      gtts: 'gTTS selected. It has one voice per language. Pitch and volume are not available, and speed can only make the voice slower.'
+    };
+    function currentEngine() { return document.getElementById('engineSelect').value; }
+
+    function setEngineControls(engine) {
+      ['pitchSlider', 'volumeSlider'].forEach(function (id) {
+        const slider = document.getElementById(id);
+        if (engine === 'gtts') slider.value = 0;
+        slider.closest('.slider-container').querySelectorAll('button, input[type="range"]').forEach(function (el) {
+          el.disabled = engine === 'gtts';
+        });
+      });
+      updateControls();
+      document.getElementById('engineNote').textContent = engineNotes[engine] || '';
+    }
+
+    async function loadVoices(engine) {
       try {
-        const response = await fetch('/voices');
-        if (!response.ok) return;
+        const response = await fetch('/voices?engine=' + engine);
+        if (!response.ok) return false;
         const live = await response.json();
         const counts = {};
+        let total = 0;
         Object.keys(live).forEach(function (code) {
-          counts[code] = {
-            Female: (live[code].Female || []).length,
-            Male: (live[code].Male || []).length
-          };
+          counts[code] = { Female: (live[code].Female || []).length, Male: (live[code].Male || []).length };
+          total += counts[code].Female + counts[code].Male;
         });
+        if (total === 0) return false;
         voiceNames = live;
         voiceCounts = counts;
 
-        /* languages that have no voice at all are removed from the list */
+        /* only languages that have a voice in this engine stay in the list */
         const select = document.getElementById('languageSelect');
-        Array.from(select.options).forEach(function (opt) {
-          const c = counts[opt.value];
-          if (c && c.Female + c.Male === 0) opt.remove();
+        const previous = select.value;
+        select.textContent = '';
+        allLanguages.forEach(function (lang) {
+          const c = counts[lang.value];
+          if (engine === 'gtts' ? !(c && c.Female + c.Male > 0) : (c && c.Female + c.Male === 0)) return;
+          const opt = document.createElement('option');
+          opt.value = lang.value; opt.textContent = lang.text;
+          select.appendChild(opt);
         });
+        const keep = Array.from(select.options).some(function (o) { return o.value === previous; });
+        if (select.options.length) select.value = keep ? previous : select.options[0].value;
         checkAndBuildVoiceVariants();
+        return true;
       } catch (e) {
-        /* if anything goes wrong, the built-in list above is used */
+        return false;      /* keep the built-in list */
       }
     }
-    document.addEventListener('DOMContentLoaded', loadVoiceCounts);
+
+    async function onEngineChange() {
+      let engine = currentEngine();
+      const ok = await loadVoices(engine);
+      if (!ok && engine === 'gtts') {
+        document.getElementById('engineSelect').value = 'edge';
+        engine = 'edge';
+        await loadVoices('edge');
+        setEngineControls('edge');
+        document.getElementById('engineNote').textContent = 'gTTS is not available right now. Edge TTS is selected.';
+        return;
+      }
+      setEngineControls(engine);
+    }
+
+    document.addEventListener('DOMContentLoaded', function () {
+      allLanguages = Array.from(document.getElementById('languageSelect').options).map(function (o) {
+        return { value: o.value, text: o.textContent };
+      });
+      loadVoices(currentEngine());
+    });
 
     let currentAudio = null;
     let autoPreviewTimer = null;
@@ -1140,6 +1196,7 @@
       const rate = document.getElementById('rateInput').value;
       const pitch = document.getElementById('pitchInput').value;
       const volume = document.getElementById('volumeInput').value;
+      const engine = currentEngine();
 
       if (isAuto) {
         lastPlayedSignature = `${lang}_${gender}_${voiceIndex}`;
@@ -1161,6 +1218,7 @@
       formData.append('rate', rate);
       formData.append('pitch', pitch);
       formData.append('volume', volume);
+      formData.append('engine', engine);
 
       try {
         const response = await fetch('/preview?' + new Date().getTime(), { method: 'POST', body: formData });
