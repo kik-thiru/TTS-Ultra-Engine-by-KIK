@@ -1,4 +1,6 @@
-Flask
+flask
 edge-tts
+gTTS
 gunicorn
 psycopg2-binary
+
