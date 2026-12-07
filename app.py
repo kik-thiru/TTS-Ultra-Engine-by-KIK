@@ -1,5 +1,6 @@
 import asyncio
 import hmac
+import io
 import os
 import re
 import tempfile
@@ -205,12 +206,55 @@ def get_selected_voice(lang, gender, voice_index=0):
   return voices[0]
 
 
+# ---------- gTTS: இரண்டாவது இன்ஜின் (Google Translate குரல், இலவசம், API key தேவையில்லை) ----------
+# மொழி -> (gTTS மொழிக் குறியீடு, உச்சரிப்புக்கான tld). ஒவ்வொரு மொழிக்கும் ஒரே ஒரு குரல்.
+GTTS_LOCALES = {
+    "ta-IN": ("ta", "com"), "en-IN": ("en", "co.in"), "en-US": ("en", "com"), "en-GB": ("en", "co.uk"),
+    "en-AU": ("en", "com.au"), "en-CA": ("en", "ca"), "hi-IN": ("hi", "com"), "te-IN": ("te", "com"),
+    "ml-IN": ("ml", "com"), "kn-IN": ("kn", "com"), "bn-IN": ("bn", "com"), "gu-IN": ("gu", "com"),
+    "mr-IN": ("mr", "com"), "pa-IN": ("pa", "com"), "ur-IN": ("ur", "com"), "ne-NP": ("ne", "com"),
+    "es-ES": ("es", "es"), "es-MX": ("es", "com.mx"), "fr-FR": ("fr", "fr"), "fr-CA": ("fr", "ca"),
+    "de-DE": ("de", "de"), "it-IT": ("it", "com"), "pt-BR": ("pt", "com.br"), "pt-PT": ("pt", "pt"),
+    "ar-SA": ("ar", "com"), "ja-JP": ("ja", "com"), "zh-CN": ("zh-CN", "com"), "zh-TW": ("zh-TW", "com"),
+}
+
+
+def gtts_table():
+  """gTTS இந்த server-ல் இருந்து, அந்த மொழியை ஆதரித்தால் மட்டும் பட்டியலில் சேரும்."""
+  try:
+    from gtts.lang import tts_langs
+    supported = set(tts_langs().keys())
+  except Exception as e:
+    print(f"gTTS list error: {e}")
+    return {}
+  table = {}
+  for locale, (code, _tld) in GTTS_LOCALES.items():
+    if code in supported:
+      name = f"{locale}-GoogleTranslate"
+      table[locale] = {"Female": [name], "Male": [name]}
+  return table
+
+
+def gtts_audio(text, locale, rate):
+  from gtts import gTTS
+  code, tld = GTTS_LOCALES[locale]
+  slow = int(rate.rstrip("%")) <= -15          # gTTS-ல் "சாதாரணம்" அல்லது "மெதுவாக்கு" மட்டும்
+  buffer = io.BytesIO()
+  gTTS(text=text, lang=code, tld=tld, slow=slow).write_to_fp(buffer)
+  return buffer.getvalue()
+
+
+def clean_engine(value):
+  return "gtts" if value == "gtts" else "edge"
+
+
 @app.route("/voices")
 def voices():
-  table = get_voice_table()
+  engine = clean_engine(request.args.get("engine"))
+  table = gtts_table() if engine == "gtts" else get_voice_table()
   result = {}
-  for locale in APP_LOCALES:
-    lang_data = table.get(locale) or PREFERRED_VOICES.get(locale) or {}
+  for locale in sorted(set(APP_LOCALES) | set(table)):
+    lang_data = table.get(locale) or (PREFERRED_VOICES.get(locale) if engine == "edge" else {}) or {}
     result[locale] = {
         "Female": lang_data.get("Female", []),
         "Male": lang_data.get("Male", []),
@@ -234,11 +278,17 @@ def convert():
     rate = clean_rate(request.form.get("rate", "+0%"))
     pitch = clean_pitch(request.form.get("pitch", "+0Hz"))
     volume = clean_volume(request.form.get("volume", "+0%"))
+    engine = clean_engine(request.form.get("engine"))
 
     if not text.strip():
       return "Text cannot be empty", 400
     if len(text) > MAX_TEXT_LENGTH:
       return "Text is too long", 400
+
+    if engine == "gtts":
+      if lang not in gtts_table():
+        return "Voice not available for this language", 400
+      return Response(gtts_audio(text, lang, rate), mimetype="audio/mpeg")
 
     selected_voice = get_selected_voice(lang, gender, voice_index)
     if not selected_voice:
@@ -267,6 +317,7 @@ def preview():
     rate = clean_rate(request.form.get("rate", "+0%"))
     pitch = clean_pitch(request.form.get("pitch", "+0Hz"))
     volume = clean_volume(request.form.get("volume", "+0%"))
+    engine = clean_engine(request.form.get("engine"))
 
     sample_texts = {
         "ta": "வணக்கம், இது குரல் சோதனை.",
@@ -289,6 +340,11 @@ def preview():
 
     prefix = lang[:2]
     text = sample_texts.get(prefix, "Hello, this is a voice sample preview.")
+
+    if engine == "gtts":
+      if lang not in gtts_table():
+        return "Voice not available for this language", 400
+      return Response(gtts_audio(text, lang, rate), mimetype="audio/mpeg")
 
     selected_voice = get_selected_voice(lang, gender, voice_index)
     if not selected_voice:
